@@ -14,10 +14,10 @@ services:
     restart: unless-stopped
 
   backend:
+    image: ${IMAGE_TAG:-groupe-8-backend}
     build:
       context: .
       dockerfile: Dockerfile
-    image: groupe-8-backend
     container_name: groupe-8-backend
     env_file:
       - .env

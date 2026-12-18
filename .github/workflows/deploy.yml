@@ -12,10 +12,32 @@ concurrency:
 
 jobs:
   deploy:
-    name: deploy (${{ github.ref_name }})
+    name: deploy (${{ github.ref_name == 'main' && 'prod' || 'dev' }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    environment: ${{ github.ref_name == 'main' && 'prod' || 'dev' }}
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare variables
+        run: |
+          if [[ "${GITHUB_REF_NAME}" == "main" ]]; then
+            echo "TARGET_ENV=prod" >> "$GITHUB_ENV"
+            echo "PORT=3047" >> "$GITHUB_ENV"
+            echo "SITE_PORT=3046" >> "$GITHUB_ENV"
+            echo "NODE_ENV=production" >> "$GITHUB_ENV"
+            echo "COOKIE_SECURE=true" >> "$GITHUB_ENV"
+          else
+            echo "TARGET_ENV=dev" >> "$GITHUB_ENV"
+            echo "PORT=3045" >> "$GITHUB_ENV"
+            echo "SITE_PORT=3044" >> "$GITHUB_ENV"
+            echo "NODE_ENV=development" >> "$GITHUB_ENV"
+            echo "COOKIE_SECURE=false" >> "$GITHUB_ENV"
+          fi
+          echo "IMAGE_TAG=groupe-8-backend:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          echo "REMOTE_DIR=groupe-8/backend" >> "$GITHUB_ENV"
+
       - name: Prepare SSH
         env:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
@@ -26,7 +48,7 @@ jobs:
           for name in SSH_PRIVATE_KEY SSH_HOST SSH_USER; do
             [[ -n "${!name}" ]] || { echo "::error::Missing secret $name"; exit 1; }
           done
-          PORT="${SSH_PORT:-22}"
+          PORT_SSH="${SSH_PORT:-22}"
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
@@ -34,38 +56,53 @@ jobs:
             echo "Host target"
             echo "  HostName $SSH_HOST"
             echo "  User $SSH_USER"
-            echo "  Port $PORT"
+            echo "  Port $PORT_SSH"
             echo "  IdentityFile ~/.ssh/id_deploy"
             echo "  BatchMode yes"
             echo "  StrictHostKeyChecking accept-new"
             echo "  ConnectTimeout 15"
           } > ~/.ssh/config
           chmod 600 ~/.ssh/config
+          echo "SSH_HOST_VALUE=$SSH_HOST" >> "$GITHUB_ENV"
+
+      - name: Create .env from GitHub secrets
+        env:
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+        run: |
+          [[ -n "$POSTGRES_PASSWORD" ]] || { echo "::error::Missing secret POSTGRES_PASSWORD"; exit 1; }
+          {
+            echo "PORT=${PORT}"
+            echo "NODE_ENV=${NODE_ENV}"
+            echo "POSTGRES_USER=taskd"
+            echo "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
+            echo "POSTGRES_DB=taskd"
+            echo "DATABASE_URL=postgresql://taskd:${POSTGRES_PASSWORD}@db:5432/taskd"
+            echo "SESSION_TTL_DAYS=7"
+            echo "COOKIE_SECURE=${COOKIE_SECURE}"
+            echo "CORS_ORIGIN=http://${SSH_HOST_VALUE}:${SITE_PORT}"
+          } > "$RUNNER_TEMP/.env"
+          chmod 600 "$RUNNER_TEMP/.env"
+
+      - name: Build image
+        run: docker build -t "$IMAGE_TAG" .
+
+      - name: Send image and config to server
+        run: |
+          ssh target "mkdir -p ~/${REMOTE_DIR}"
+          docker save "$IMAGE_TAG" | gzip | ssh target "gunzip | docker load"
+          scp docker-compose.yml "target:~/${REMOTE_DIR}/docker-compose.yml"
+          ssh target "umask 077 && cat > ~/${REMOTE_DIR}/.env" < "$RUNNER_TEMP/.env"
 
       - name: Deploy on server
-        env:
-          BRANCH: ${{ github.ref_name }}
         run: |
-          ssh target "BRANCH='$BRANCH' bash -s" <<'REMOTE'
+          ssh target "REMOTE_DIR='${REMOTE_DIR}' IMAGE_TAG='${IMAGE_TAG}' bash -s" <<'REMOTE'
           set -euo pipefail
-          cd ~/groupe-8/backend
-
-          git fetch origin "$BRANCH"
-          git checkout "$BRANCH"
-          git reset --hard "origin/$BRANCH"
-
-          if [[ ! -f .env ]]; then
-            echo "ERROR: .env is missing on server. Create it from .env.example and fill secrets." >&2
-            exit 1
-          fi
-
-          docker compose up -d --build
-          docker compose run --rm backend node migrations/migrate.mjs
+          cd ~/"$REMOTE_DIR"
+          export IMAGE_TAG
+          docker compose up -d --no-build --remove-orphans
+          docker compose run --rm --no-deps backend node migrations/migrate.mjs
           REMOTE
 
-      - name: Health check (local on server)
-        env:
-          BRANCH: ${{ github.ref_name }}
+      - name: Health check
         run: |
-          if [[ "$BRANCH" == "main" ]]; then PORT=3047; else PORT=3045; fi
           ssh target "curl -fsS --max-time 10 http://127.0.0.1:${PORT}/api/v1/health > /dev/null && echo 'Health OK on port ${PORT}'"
