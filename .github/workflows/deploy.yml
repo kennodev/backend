@@ -1,0 +1,71 @@
+name: Deploy backend
+
+on:
+  push:
+    branches:
+      - develop
+      - main
+
+concurrency:
+  group: deploy-backend-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy (${{ github.ref_name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Prepare SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+        run: |
+          for name in SSH_PRIVATE_KEY SSH_HOST SSH_USER; do
+            [[ -n "${!name}" ]] || { echo "::error::Missing secret $name"; exit 1; }
+          done
+          PORT="${SSH_PORT:-22}"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          {
+            echo "Host target"
+            echo "  HostName $SSH_HOST"
+            echo "  User $SSH_USER"
+            echo "  Port $PORT"
+            echo "  IdentityFile ~/.ssh/id_deploy"
+            echo "  BatchMode yes"
+            echo "  StrictHostKeyChecking accept-new"
+            echo "  ConnectTimeout 15"
+          } > ~/.ssh/config
+          chmod 600 ~/.ssh/config
+
+      - name: Deploy on server
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          ssh target "BRANCH='$BRANCH' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd ~/groupe-8/backend
+
+          git fetch origin "$BRANCH"
+          git checkout "$BRANCH"
+          git reset --hard "origin/$BRANCH"
+
+          if [[ ! -f .env ]]; then
+            echo "ERROR: .env is missing on server. Create it from .env.example and fill secrets." >&2
+            exit 1
+          fi
+
+          docker compose up -d --build
+          docker compose run --rm backend node migrations/migrate.mjs
+          REMOTE
+
+      - name: Health check (local on server)
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          if [[ "$BRANCH" == "main" ]]; then PORT=3047; else PORT=3045; fi
+          ssh target "curl -fsS --max-time 10 http://127.0.0.1:${PORT}/api/v1/health > /dev/null && echo 'Health OK on port ${PORT}'"
