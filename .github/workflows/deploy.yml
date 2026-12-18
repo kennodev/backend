@@ -61,6 +61,9 @@ jobs:
             echo "  BatchMode yes"
             echo "  StrictHostKeyChecking accept-new"
             echo "  ConnectTimeout 15"
+            echo "  ServerAliveInterval 15"
+            echo "  ServerAliveCountMax 6"
+            echo "  TCPKeepAlive yes"
           } > ~/.ssh/config
           chmod 600 ~/.ssh/config
           echo "SSH_HOST_VALUE=$SSH_HOST" >> "$GITHUB_ENV"
