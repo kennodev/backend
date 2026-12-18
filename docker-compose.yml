@@ -1,7 +1,7 @@
 services:
   db:
     image: postgres:16-alpine
-    container_name: groupe-8-db
+    container_name: groupe-8-db-${ENV_SUFFIX:-dev}
     env_file:
       - .env
     volumes:
@@ -18,7 +18,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: groupe-8-backend
+    container_name: groupe-8-backend-${ENV_SUFFIX:-dev}
     env_file:
       - .env
     ports:
@@ -40,3 +40,4 @@ services:
 
 volumes:
   postgres_data:
+    name: groupe-8-db-data-${ENV_SUFFIX:-dev}

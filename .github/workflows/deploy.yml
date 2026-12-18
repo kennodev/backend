@@ -35,8 +35,12 @@ jobs:
             echo "NODE_ENV=development" >> "$GITHUB_ENV"
             echo "COOKIE_SECURE=false" >> "$GITHUB_ENV"
           fi
+          if [[ "${GITHUB_REF_NAME}" == "main" ]]; then
+            echo "REMOTE_DIR=groupe-8/backend/prod" >> "$GITHUB_ENV"
+          else
+            echo "REMOTE_DIR=groupe-8/backend/dev" >> "$GITHUB_ENV"
+          fi
           echo "IMAGE_TAG=groupe-8-backend:${GITHUB_SHA::7}" >> "$GITHUB_ENV"
-          echo "REMOTE_DIR=groupe-8/backend" >> "$GITHUB_ENV"
 
       - name: Prepare SSH
         env:
@@ -77,6 +81,7 @@ jobs:
         run: |
           [[ -n "$POSTGRES_PASSWORD" ]] || { echo "::error::Missing secret POSTGRES_PASSWORD"; exit 1; }
           {
+            echo "ENV_SUFFIX=${TARGET_ENV}"
             echo "PORT=${PORT}"
             echo "NODE_ENV=${NODE_ENV}"
             echo "POSTGRES_USER=taskd"
