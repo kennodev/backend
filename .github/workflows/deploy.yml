@@ -82,6 +82,7 @@ jobs:
           [[ -n "$POSTGRES_PASSWORD" ]] || { echo "::error::Missing secret POSTGRES_PASSWORD"; exit 1; }
           {
             echo "ENV_SUFFIX=${TARGET_ENV}"
+            echo "COMPOSE_PROJECT_NAME=groupe-8-backend-${TARGET_ENV}"
             echo "PORT=${PORT}"
             echo "NODE_ENV=${NODE_ENV}"
             echo "POSTGRES_USER=taskd"
